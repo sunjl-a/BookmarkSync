@@ -1,0 +1,12 @@
+node_modules/
+dist/
+release/
+artifacts/
+.DS_Store
+.env*
+*.pem
+*.local
+apps/safari/build/
+output/
+docs/验收报告.md
+

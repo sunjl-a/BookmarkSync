@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'"
+  />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>收藏夹核对 · BookmarkSync</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #f3f7f6;
+      color: #183534;
+      font:
+        16px/1.65 system-ui,
+        'Microsoft YaHei',
+        sans-serif;
+      margin: 0;
+    }
+    main {
+      max-width: 830px;
+      margin: 6vh auto;
+      padding: 24px;
+    }
+    header {
+      color: #086c59;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+    }
+    h1 {
+      font-size: clamp(25px, 4vw, 36px);
+      margin: 10px 0 0;
+    }
+    p {
+      margin: 8px 0 20px;
+    }
+    section {
+      background: white;
+      border: 1px solid #d3e3df;
+      border-radius: 16px;
+      padding: 24px;
+      margin: 20px 0;
+    }
+    label {
+      display: block;
+      font-weight: 650;
+    }
+    input {
+      display: block;
+      width: 100%;
+      margin: 7px 0 20px;
+      font-size: 15px;
+      color: #3c5551;
+    }
+    button,
+    input::file-selector-button {
+      font: inherit;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 16px;
+      background: #e4f2ed;
+      color: #085d4d;
+      cursor: pointer;
+      margin-right: 14px;
+    }
+    button {
+      background: #066c58;
+      color: white;
+      font-weight: 650;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    output {
+      display: block;
+      white-space: pre-line;
+      font-weight: 600;
+      color: #086c59;
+    }
+    output:not(:empty) {
+      margin-top: 18px;
+      border-top: 1px solid #e1eae7;
+      padding-top: 16px;
+    }
+    output.warn {
+      color: #993b1f;
+    }
+    small {
+      color: #455e5b;
+      font-size: 14px;
+    }
+  </style>
+  <main>
+    <header>BookmarkSync　/　本地核对</header>
+    <h1>原有收藏夹都还在吗？</h1>
+    <p>使用同一浏览器个人资料在合并前、后分别导出的 HTML。仅在本机读取文件，不上传、不修改书签。</p>
+    <section>
+      <label>1　合并前的收藏夹<input id="before" type="file" accept=".html,.htm" /></label>
+      <output style="margin-bottom:18px" id="count" role="status"></output><label>2　合并后的收藏夹<input id="after" type="file" accept=".html,.htm" /></label>
+      <button id="compare" disabled>核对原有收藏夹</button>
+      <output id="report" role="status"></output>
+    </section>
+    <small
+      >按文件夹路径、标题、完整网址和重复次数匹配。统计包含导出文件中的根文件夹和特殊网址，可能与插件显示的可同步数不同，不核对排列顺序和图标。更名或移动也会显示为未匹配。结果只涵盖导出的内容，不能代替双向同步测试。</small
+    >
+  </main>
+  <script>
+    const before = document.querySelector('#before'),
+      after = document.querySelector('#after'),
+      button = document.querySelector('#compare'),
+      report = document.querySelector('#report')
+    function parse(text) {
+      if (!/<!DOCTYPE NETSCAPE-Bookmark-file-1>/i.test(text))
+        throw Error('请选择从浏览器导出的收藏夹 HTML 文件。')
+      // Check the raw export before the browser can repair missing closing tags.
+      const stack = []
+      for (const token of text.matchAll(/<(\/?)(DL|H3|A)\b[^>]*>/gi)) {
+        const kind = token[2].toUpperCase()
+        if (!token[1]) stack.push(kind)
+        else if (stack.pop() !== kind) throw Error('文件结构不完整，请重新导出并检查。')
+      }
+      if (stack.length) throw Error('文件可能不完整，请重新导出并检查。')
+      // Discard tags outside the bookmark format before building the detached tree.
+      const source = text.replace(/<(?!\/?(?:DL|DT|P|H3|A)\b)[^>]*>/gi, '')
+      const doc = new DOMParser().parseFromString(source, 'text/html')
+      const rows = [new Map(), new Map()],
+        counts = [0, 0]
+      const root = doc.querySelector('dl')
+      if (!root || !/<\/DL>\s*(?:<p>\s*)?(?:<\/body>\s*)?(?:<\/html>\s*)?$/i.test(text)) throw Error('文件可能不完整，请重新导出并检查。')
+      function walk(dl, path) {
+        let pending = null
+        for (const node of dl.querySelectorAll('h3,a,dl')) {
+          if (node.parentElement.closest('dl') !== dl) continue
+          if (node.localName === 'dl') {
+            if (pending === null) throw Error('文件夹结构无法识别，请检查导出文件。')
+            walk(node, [...path, pending])
+            pending = null
+            continue
+          }
+          const folder = node.localName === 'h3',
+            kind = folder ? 1 : 0
+          const title = node.textContent,
+            href = node.getAttribute('href')
+          if (!folder && href === null) throw Error('发现不完整的网址，请重新导出。')
+          if (folder) pending = title
+          const id = JSON.stringify([...path, title, href])
+          rows[kind].set(id, (rows[kind].get(id) || 0) + 1)
+          counts[kind]++
+        }
+      }
+      walk(root, [])
+      if (counts[0] !== doc.querySelectorAll('a').length || counts[1] !== doc.querySelectorAll('h3').length)
+        throw Error('部分条目无法识别，请重新导出。')
+      return { rows, counts }
+    }
+    function missing(a, b) {
+      let n = 0
+      for (const [id, count] of a) n += Math.max(0, count - (b.get(id) || 0))
+      return n
+    }
+    let revision = 0
+    const count = document.querySelector('#count')
+    async function readExport(file) {
+      const data = await file.arrayBuffer()
+      const header = new TextDecoder().decode(data.slice(0,1024))
+      const format = /charset=["']?(gb2312|gbk|gb18030)/i.test(header) ? 'gb18030' : 'utf-8'
+      return new TextDecoder(format, {fatal:true}).decode(data)
+    }
+    before.addEventListener('change',async()=>{
+      const file=before.files[0]
+      count.textContent=''
+      if (!file) return
+      try {
+        const {counts}=parse(await readExport(file))
+        if(before.files[0]!==file)return
+        count.className=counts[0]?'':'warn'
+        count.textContent='合并前备份　书签 '+counts[0]+'　文件夹 '+counts[1]
+      }catch{
+        if(before.files[0]!==file)return
+        count.className='warn'
+        count.textContent='未能识别备份，请保留原文件并检查导出格式。'
+      }
+    })
+    before.onchange = after.onchange = () => {
+      revision++
+      button.disabled = !before.files.length || !after.files.length
+      report.textContent = ''
+    }
+    button.onclick = async () => {
+      const current = revision
+      try {
+        const l = before.files[0],
+          r = after.files[0]
+        const [x, y] = await Promise.all([readExport(l), readExport(r)])
+        if (current !== revision) return
+        const a = parse(x),
+          b = parse(y)
+        const absent = a.rows.map((row, i) => missing(row, b.rows[i]))
+        const changed = absent.some(Boolean)
+        const summary = changed
+          ? '有未匹配项，请保留备份，先排查更名、移动或删除。'
+          : x === y
+            ? '两份文件内容完全一致。请确认选择了不同时间导出的文件。'
+            : '原有条目全部匹配。'
+        report.className = changed || x === y ? 'warn' : ''
+        report.textContent = [
+          summary,
+          ...['书签', '文件夹'].map(
+            (name, i) =>
+              name +
+              '　' +
+              a.counts[i] +
+              ' → ' +
+              b.counts[i] +
+              '　未匹配 ' +
+              absent[i] +
+              '　新增 ' +
+              missing(b.rows[i], a.rows[i]),
+          ),
+        ].join('\n')
+      } catch (e) {
+        if (current === revision) {
+          report.className = 'warn'
+          report.textContent = e.message
+        }
+      }
+    }
+  </script>
+</html>

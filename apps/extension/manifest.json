@@ -1,0 +1,11 @@
+{
+  "name": "BookmarkSync",
+  "description": "在个人电脑之间同步书签。书签在本地加密后写入你的 GitHub 私有仓库。",
+  "version": "0.2.7",
+  "manifest_version": 3,
+  "action": { "default_popup": "index.html?popup", "default_title": "BookmarkSync" },
+  "options_page": "index.html",
+  "background": { "service_worker": "background.js" },
+  "permissions": ["storage", "alarms", "bookmarks", "activeTab"],
+  "host_permissions": ["https://api.github.com/*", "https://github.com/*"]
+}
